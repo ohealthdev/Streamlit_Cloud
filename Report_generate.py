@@ -846,7 +846,7 @@ def run_automation(assessment_id: int, log_placeholder, status_placeholder):
             update_status(f"  ⏳ Attempt {attempt}/{POLL_ATTEMPTS}: still missing {', '.join(missing)} — retrying in {POLL_DELAY_S}s")
         else:
             update_status(f"⚠️ New report still missing {', '.join(missing)} after {POLL_ATTEMPTS} tries. "
-                          "Showing what the server returned (use 'Re-fetch new report' later).", "err")
+                          "Showing what the server returned.", "err")
         st.session_state.new_report = new_report
         st.session_state.new_fields = extract_fields(new_report)
         st.session_state.step = 4
@@ -1030,17 +1030,6 @@ if not st.session_state.old_report:
 old_rep = st.session_state.old_report
 new_rep = st.session_state.new_report
 conv_of = lambda r: (r.get("final_report", r) or {}).get("conversation_history", []) if r else []
-
-if st.session_state.new_assessment_id:
-    if st.button("🔄 Re-fetch new report", key="refetch_new"):
-        try:
-            _rep = fetch_report(st.session_state.new_assessment_id)
-            st.session_state.new_report = _rep
-            st.session_state.new_fields = extract_fields(_rep)
-            st.session_state.step = 4
-        except Exception as e:
-            st.session_state.error = f"Re-fetch failed: {e}"
-        st.rerun()
 
 tab_old, tab_new, tab_cmp, tab_conv, tab_replay, tab_json = st.tabs([
     "📘 Old Report", "📗 New Report", "📊 Comparison",
