@@ -4,6 +4,7 @@ import json
 import time
 from datetime import datetime
 import pandas as pd
+import html as _html
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CONFIG
@@ -348,6 +349,212 @@ def compare_fields(old: dict, new: dict):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# CLINICAL SUMMARY (OLD vs NEW) HELPERS
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Candidate JSON keys per UI field (first match wins, shallowest level first).
+# If your API uses a different key name, just add it to the list.
+KEY_CANDIDATES = {
+    "initial_symptom": ["initial_symptom", "chief_complaint"],
+    "symptoms":        ["symptoms"],
+    "duration":        ["symptom_duration", "duration"],
+    "medication":      ["medication", "medications", "current_medication",
+                        "current_medications", "medication_history"],
+    "lifestyle":       ["lifestyle_factor", "lifestyle_factors", "lifestyle"],
+    "comorbidities":   ["comorbidities", "comorbidity", "co_morbidities"],
+    "specialist":      ["specialist", "specialist_recommended"],
+}
+
+# (ui_key, label shown in UI, source description)
+SUMMARY_ROWS = [
+    ("initial_symptom", "Chief Complaint",       "initial_symptom"),
+    ("associated",      "Associated Symptoms",   "symptoms − initial_symptom"),
+    ("duration",        "Duration",              "symptom_duration"),
+    ("medication",      "Medication",            "medication"),
+    ("lifestyle",       "Lifestyle Factors",     "summary → lifestyle_factor"),
+    ("comorbidities",   "Comorbidities",         "comorbidities"),
+    ("specialist",      "Specialist",            "specialist"),
+]
+
+_SKIP_KEYS = {"conversation_history"}
+
+
+def _is_empty(v) -> bool:
+    return v is None or v == "" or v == [] or v == {}
+
+
+def _bfs_find(root, candidates, prefix):
+    """Breadth-first search through nested dicts (shallowest hit wins).
+    Returns (value, path) or (None, None). Non-empty values are preferred;
+    an empty-but-present key is returned only if nothing better exists."""
+    queue = [(root, prefix)]
+    empty_hit = (None, None)
+    while queue:
+        node, path = queue.pop(0)
+        if not isinstance(node, dict):
+            continue
+        for c in candidates:
+            if c in node:
+                if not _is_empty(node[c]):
+                    return node[c], f"{path}.{c}"
+                if empty_hit[1] is None:
+                    empty_hit = (node[c], f"{path}.{c}")
+        for k, v in node.items():
+            if k not in _SKIP_KEYS and isinstance(v, dict):
+                queue.append((v, f"{path}.{k}"))
+    return empty_hit
+
+
+def find_key(report: dict, candidates):
+    fr = report.get("final_report", report) if isinstance(report, dict) else {}
+    val, path = _bfs_find(fr, candidates, "final_report")
+    if path is None:                       # fall back to top-level of the response
+        val, path = _bfs_find(report, candidates, "root")
+    return val, path
+
+
+def to_list(v):
+    if _is_empty(v):
+        return []
+    if isinstance(v, dict):
+        return [str(k) for k in v.keys()]
+    if isinstance(v, (list, tuple, set)):
+        return [str(x).strip() for x in v if str(x).strip()]
+    return [s.strip() for s in str(v).split(",") if s.strip()]
+
+
+def extract_summary(report: dict) -> dict:
+    """Return {ui_key: (value, source_path)} for the 7 clinical-summary fields."""
+    out = {}
+    for ui_key, cands in KEY_CANDIDATES.items():
+        out[ui_key] = find_key(report, cands)
+
+    # associated symptoms = symptoms − initial_symptom (case-insensitive)
+    syms = to_list(out["symptoms"][0])
+    init = to_list(out["initial_symptom"][0])
+    init_l = {s.lower() for s in init}
+    assoc = [s for s in syms if s.lower() not in init_l]
+    out["associated"] = (assoc, "symptoms − initial_symptom")
+    return out
+
+
+def _norm(v):
+    if _is_empty(v):
+        return ""
+    if isinstance(v, list):
+        return json.dumps(sorted(str(x).strip().lower() for x in v))
+    if isinstance(v, dict):
+        return json.dumps(v, sort_keys=True).lower()
+    return str(v).strip().lower()
+
+
+def _render_value_html(v) -> str:
+    esc = _html.escape
+    if _is_empty(v):
+        return "<span style='color:#6e7681'>—</span>"
+    if isinstance(v, list) and all(not isinstance(x, (dict, list)) for x in v):
+        return "".join(
+            f"<span style='display:inline-block;background:#21262d;border:1px solid #30363d;"
+            f"border-radius:14px;padding:2px 10px;margin:2px 4px 2px 0;font-size:0.78rem'>{esc(str(x))}</span>"
+            for x in v
+        )
+    if isinstance(v, dict) and all(not isinstance(x, (dict, list)) for x in v.values()):
+        return "".join(
+            f"<div><span style='color:#8b949e'>{esc(str(k))}:</span> {esc(str(x))}</div>"
+            for k, x in v.items()
+        )
+    if isinstance(v, (dict, list)):
+        return f"<pre style='margin:0;white-space:pre-wrap;font-size:0.75rem'>{esc(json.dumps(v, indent=2, ensure_ascii=False))}</pre>"
+    return esc(str(v))
+
+
+def render_summary_section(old_report: dict, new_report):
+    old_s = extract_summary(old_report)
+    new_s = extract_summary(new_report) if new_report else None
+
+    # ── build row data
+    rows, changed_n, same_n = [], 0, 0
+    for ui_key, label, src in SUMMARY_ROWS:
+        ov, op = old_s[ui_key]
+        nv, np_ = (new_s[ui_key] if new_s else (None, None))
+        if new_s is None:
+            status = "pending"
+        elif _norm(ov) == _norm(nv):
+            status = "same"; same_n += 1
+        else:
+            status = "changed"; changed_n += 1
+        rows.append((label, src, ov, op, nv, np_, status))
+
+    # ── header + metrics
+    st.markdown(
+        "<div style='display:flex;align-items:center;gap:14px;margin:4px 0 14px 0'>"
+        "<span style='font-size:1rem;font-weight:700;color:#e6edf3'>Clinical Summary — Old vs New</span>"
+        "<span style='font-size:0.72rem;color:#6e7681'>"
+        f"{same_n} same · {changed_n} changed"
+        f"{'' if new_s else ' · new report pending'}</span></div>",
+        unsafe_allow_html=True,
+    )
+
+    # ── column headers
+    grid = "display:grid;grid-template-columns:150px 1fr 1fr 96px;gap:12px;align-items:stretch;"
+    st.markdown(
+        f"<div style='{grid}margin-bottom:6px'>"
+        "<div></div>"
+        "<div style='font-size:0.7rem;font-weight:700;letter-spacing:0.08em;color:#2ea4ff'>"
+        "● OLD &nbsp;<span style='color:#6e7681;font-weight:500'>original report</span></div>"
+        "<div style='font-size:0.7rem;font-weight:700;letter-spacing:0.08em;color:#3dd68c'>"
+        "● NEW &nbsp;<span style='color:#6e7681;font-weight:500'>replayed report</span></div>"
+        "<div></div></div>",
+        unsafe_allow_html=True,
+    )
+
+    # ── rows
+    esc = _html.escape
+    badge_cfg = {
+        "same":    ("✅ Same",    "#3dd68c", "#0d1a0d"),
+        "changed": ("🔄 Changed", "#f0883e", "#1a1200"),
+        "pending": ("⏳ Pending", "#6e7681", "#161b22"),
+    }
+    html_rows = []
+    for label, src, ov, op, nv, np_, status in rows:
+        btxt, bcol, bbg = badge_cfg[status]
+        new_border = "#f0883e" if status == "changed" else "#3dd68c"
+        old_src = f"<div style='font-size:0.62rem;color:#484f58;margin-top:6px'>{esc(op or 'key not found')}</div>"
+        new_src = (f"<div style='font-size:0.62rem;color:#484f58;margin-top:6px'>{esc(np_ or 'key not found')}</div>"
+                   if new_s else "")
+        new_body = _render_value_html(nv) if new_s else "<span style='color:#6e7681'>waiting for run…</span>"
+        html_rows.append(
+            f"<div style='{grid}margin-bottom:10px'>"
+            f"<div style='padding-top:10px'><div style='font-size:0.78rem;font-weight:600;color:#e6edf3'>{esc(label)}</div>"
+            f"<div style='font-size:0.62rem;color:#6e7681;margin-top:2px'>{esc(src)}</div></div>"
+            f"<div style='background:#0d1f33;border:1px solid #1d3a5f;border-left:4px solid #2ea4ff;"
+            f"border-radius:8px;padding:10px 14px;font-size:0.84rem;color:#e6edf3;line-height:1.5'>"
+            f"{_render_value_html(ov)}{old_src}</div>"
+            f"<div style='background:#0d1a12;border:1px solid #1a3a2a;border-left:4px solid {new_border};"
+            f"border-radius:8px;padding:10px 14px;font-size:0.84rem;color:#e6edf3;line-height:1.5'>"
+            f"{new_body}{new_src}</div>"
+            f"<div style='padding-top:10px'><span style='font-size:0.7rem;font-weight:600;color:{bcol};"
+            f"background:{bbg};padding:3px 10px;border-radius:20px;white-space:nowrap'>{btxt}</span></div>"
+            "</div>"
+        )
+    st.markdown("".join(html_rows), unsafe_allow_html=True)
+
+    # ── debug helper: which keys did the API actually return?
+    with st.expander("🔍 Debug: keys detected in each report", expanded=False):
+        def _keys(rep):
+            fr = rep.get("final_report", rep) if isinstance(rep, dict) else {}
+            return sorted(fr.keys()) if isinstance(fr, dict) else []
+        dc1, dc2 = st.columns(2)
+        with dc1:
+            st.caption("OLD report — final_report keys")
+            st.code(", ".join(_keys(old_report)) or "—")
+        with dc2:
+            st.caption("NEW report — final_report keys")
+            st.code(", ".join(_keys(new_report)) if new_report else "—")
+        st.caption("If a field shows 'key not found', add the real key name to KEY_CANDIDATES in the code.")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # SESSION STATE INIT
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -673,6 +880,9 @@ if not st.session_state.old_report:
 # TWO-COLUMN LAYOUT
 # ─────────────────────────────────────────────────────────────────────────────
 
+render_summary_section(st.session_state.old_report, st.session_state.new_report)
+
+st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
 left_col, right_col = st.columns([1, 2], gap="large")
 
 
@@ -684,8 +894,8 @@ with left_col:
     st.markdown("""
     <div style="background:#0d1f33;border:1px solid #1d3a5f;border-radius:10px;
                 padding:6px 14px;display:inline-block;margin-bottom:16px">
-        <span style="font-size:0.75rem;font-weight:600;color:#2ea4ff">OLD FIELDS</span>
-        <span style="font-size:0.7rem;color:#6e7681;margin-left:6px">from original report</span>
+        <span style="font-size:0.75rem;font-weight:600;color:#2ea4ff">OLD FIELDS (raw)</span>
+        <span style="font-size:0.7rem;color:#6e7681;margin-left:6px">legacy view, original report only</span>
     </div>
     """, unsafe_allow_html=True)
 
