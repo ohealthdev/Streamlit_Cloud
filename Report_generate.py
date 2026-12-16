@@ -9,7 +9,7 @@ import pandas as pd
 # CONFIG
 # ─────────────────────────────────────────────────────────────────────────────
 BASE_URL = "https://prod.o-health.in/api/v2"
-AUTH = {"user_name": "s.h", "password": "2580"}
+AUTH = {"user_name": "s.h", "password": "18581"}
 
 REPORT_FIELDS = [
     "specialist",
