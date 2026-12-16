@@ -451,6 +451,23 @@ def _is_history_q(q: str) -> bool:
     return "history of any illness" in (q or "").lower()
 
 
+def inject_history_turn(report: dict) -> dict:
+    """The front end asks the history question itself, so the server never records it.
+    Insert it (answer 'n/a') right after the initial complaint, same shape as the old report."""
+    import copy
+    rep = copy.deepcopy(report)
+    fr = rep.get("final_report", rep)
+    hist = fr.get("conversation_history")
+    if not isinstance(hist, list) or any(_is_history_q(t.get("followup_question_en", "")) for t in hist if isinstance(t, dict)):
+        return rep
+    pos = next((i + 1 for i, t in enumerate(hist) if isinstance(t, dict) and "user" in t), 0)
+    hist.insert(pos, {
+        "category": None, "risk_factor": False,
+        "followup_question_en": HISTORY_Q, "response": HISTORY_ANSWER, "response_hi": "",
+    })
+    return rep
+
+
 def report_is_ready(report: dict):
     """A report counts as complete once symptoms and lifestyle_factors are populated."""
     missing = [name for ui_key, name in REQUIRED_FOR_READY
@@ -788,8 +805,8 @@ def run_automation(assessment_id: int, log_placeholder, status_placeholder):
             replay_turns.append({
                 "turn": 0, "question_category": "app-side step",
                 "question_en": HISTORY_Q,
-                "answer_sent": f"{HISTORY_ANSWER}  (app-side step — not sent to the API)",
-                "how": "history question is asked by the app, not returned by the server",
+                "answer_sent": f"{HISTORY_ANSWER}  (inserted into the new conversation_history)",
+                "how": "front-end step: not sent to the API, inserted into the new report after the initial complaint",
             })
 
         update_status(f"🔄 Replaying with {len(other_turns)} old answers (mode: {'match by question' if match_by_q else 'by order'})...")
@@ -847,6 +864,8 @@ def run_automation(assessment_id: int, log_placeholder, status_placeholder):
         else:
             update_status(f"⚠️ New report still missing {', '.join(missing)} after {POLL_ATTEMPTS} tries. "
                           "Showing what the server returned.", "err")
+        new_report = inject_history_turn(new_report)
+        update_status(f"➕ Inserted '{HISTORY_Q}' → '{HISTORY_ANSWER}' after the initial complaint (front-end step).")
         st.session_state.new_report = new_report
         st.session_state.new_fields = extract_fields(new_report)
         st.session_state.step = 4
