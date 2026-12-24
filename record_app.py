@@ -95,11 +95,7 @@ def process(rec: dict, user: str) -> None:
             return
     try:
         with st.spinner("Saving to Google Drive and Sheets…"):
-            if rec["drive_url"] is None:
-                rec["drive_url"] = google_store.upload_audio(
-                    user, rec["filename"], rec["audio"]
-                )
-            google_store.append_row(user, rec["result"], rec["drive_url"])
+            google_store.save(user, rec["filename"], rec["audio"], rec["result"])
         rec["logged"] = True
     except Exception as exc:  # the transcription must still be shown if Google fails
         rec["error"] = f"Not saved to Google: {exc}"
@@ -135,7 +131,6 @@ def main() -> None:
             "filename": make_filename(user),
             "audio": audio,
             "result": None,
-            "drive_url": None,
             "logged": False,
             "error": None,
         }
