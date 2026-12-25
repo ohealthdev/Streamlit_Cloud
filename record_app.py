@@ -2,6 +2,7 @@
 import hashlib
 import time
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import requests
@@ -16,6 +17,12 @@ USERS = ["Amulya", "Abhishek", "Shivam", "Rukmani", "Gaurav", "Tarun", "Vamsi", 
 API_URL = "http://prod.o-health.in:5009/streamlitTranscribe"
 API_TIMEOUT_S = 120
 TIMEZONE = ZoneInfo("Asia/Kolkata")
+
+
+# Removes the recorder's own "Download as WAV" button.
+HIDE_DOWNLOAD_CSS = """<style>
+[data-testid="stAudioInput"] button[aria-label^="Download as WAV"] { display: none; }
+</style>"""
 
 
 def make_filename(user: str) -> str:
@@ -101,9 +108,28 @@ def process(rec: dict, user: str) -> None:
         rec["error"] = f"Not saved to Google: {exc}"
 
 
+def show_player(file_id: str) -> None:
+    """Play-only page, opened from the links in Google Sheets."""
+    try:
+        with st.spinner("Loading the recording…"):
+            filename, audio_base64 = google_store.load(file_id)
+    except Exception as exc:
+        st.error(f"This recording could not be opened: {exc}")
+        return
+    st.markdown("**Recording**")
+    st.code(filename, language=None)
+    page = Path(__file__).with_name("player.html").read_text(encoding="utf-8")
+    st.iframe(page.replace("__AUDIO__", audio_base64), height=80)
+
+
 def main() -> None:
     st.set_page_config(page_title="O-Health Speech Recorder", page_icon="🎙️")
     st.title("🎙️ O-Health Speech Recorder")
+    st.html(HIDE_DOWNLOAD_CSS)
+
+    if "play" in st.query_params:
+        show_player(st.query_params["play"])
+        return
 
     user = st.query_params.get("user")
     if user not in USERS:
