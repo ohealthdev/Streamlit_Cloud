@@ -1,0 +1,32 @@
+<style>
+  body { margin: 0; font: 15px sans-serif; color: #31333f; }
+  #player { display: flex; align-items: center; gap: 12px; padding: 12px 16px;
+            background: #f0f2f6; border-radius: 8px; }
+  button { width: 44px; height: 44px; border: 0; border-radius: 50%;
+           background: #c62828; color: #fff; font-size: 16px; cursor: pointer; }
+  input { flex: 1; accent-color: #c62828; }
+</style>
+<div id="player">
+  <button id="toggle" aria-label="Play">&#9654;</button>
+  <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Position">
+  <span id="time">0:00 / 0:00</span>
+</div>
+<script>
+  // Our own controls: the browser's built-in audio player has a Download option.
+  const bytes = Uint8Array.from(atob("__AUDIO__"), c => c.charCodeAt(0));
+  const audio = new Audio(URL.createObjectURL(new Blob([bytes], { type: "audio/wav" })));
+  const toggle = document.getElementById("toggle");
+  const seek = document.getElementById("seek");
+  const clock = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+  function update() {
+    const total = audio.duration || 0;
+    seek.value = total ? audio.currentTime / total : 0;
+    document.getElementById("time").textContent = clock(audio.currentTime) + " / " + clock(total);
+    toggle.innerHTML = audio.paused ? "&#9654;" : "&#10074;&#10074;";
+    toggle.setAttribute("aria-label", audio.paused ? "Play" : "Pause");
+  }
+  toggle.onclick = () => audio.paused ? audio.play() : audio.pause();
+  seek.oninput = () => { audio.currentTime = seek.value * (audio.duration || 0); };
+  ["loadedmetadata", "timeupdate", "play", "pause", "ended"].forEach(e => audio.addEventListener(e, update));
+  document.addEventListener("contextmenu", e => e.preventDefault());
+</script>
