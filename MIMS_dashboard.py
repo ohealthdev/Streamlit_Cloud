@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-import data_MIMS
+import data_MIMS as data
 
 BLUE, ORANGE, AQUA, GRAY = "#257de0", "#f47230", "#00b894", "#9c9c9c"
 GENDER_COLORS = {"Female": BLUE, "Male": ORANGE, "Other": AQUA}
