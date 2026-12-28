@@ -117,8 +117,8 @@ def clean(raw):
     raw = raw.drop_duplicates("assessment_id").reset_index(drop=True)
     rep = pd.DataFrame([_report_fields(r) for r in raw["complete_report"]], index=raw.index)
 
-    start = rep["start"].astype("string").str.replace(r"\s*[AP]M$", "", regex=True)
-    start = pd.to_datetime(start, errors="coerce", format="%Y-%m-%d %H:%M:%S")
+    # Already Indian time, on a 12-hour clock: "2026-10-07 02:15:20 PM".
+    start = pd.to_datetime(rep["start"], errors="coerce", format="%Y-%m-%d %I:%M:%S %p")
     # Tab dates have no year ("Oct 7"); used only if the report has no timestamp.
     year = int(start.dt.year.mode().iloc[0]) if start.notna().any() else pd.Timestamp.now().year
     fallback = pd.to_datetime(raw["Date"].astype(str) + f" {year}", errors="coerce", format="%b %d %Y")
