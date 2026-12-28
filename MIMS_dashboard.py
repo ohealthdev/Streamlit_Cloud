@@ -1,4 +1,3 @@
-# MIMS dashboard for vieweing analytics
 import hmac
 import time
 
@@ -53,6 +52,8 @@ def get_data():
         st.stop()
     try:
         last_good()["data"] = fetch(sheet_id)
+    except (NameError, AttributeError, ImportError):
+        raise  # a mistake in the code, not in the sheet
     except Exception as e:  # network, sharing or layout problem
         if "data" not in last_good():
             st.error("The Google Sheet could not be read. Check that link sharing is on "
@@ -221,24 +222,35 @@ def side_filters(df):
 
 
 # ---------- pages ----------
-def headline(df, prev, against):
+def headline(df, prev, against, merge):
     n = len(df)
     # Days off are skipped: the average is over days that had assessments.
     per_day = n / df["date"].nunique()
     change = f"{n - len(prev):+,} vs {against}" if prev is not None else None
     minutes, seconds = divmod(int(df["seconds"].median()), 60) if df["seconds"].notna().any() else (0, 0)
+    # A symptom counts once per assessment, whether chief or associated.
+    symptoms = data.count_items(df["chief"] + df["associated"], merge=merge)
+    if len(symptoms):
+        item, times = symptoms.loc[0, "item"], int(symptoms.loc[0, "count"])
+        common, how_often = item[:1].upper() + item[1:], f"{times:,} assessments ({times / n:.0%})"
+    else:
+        common, how_often = "–", None
     tiles = [
         ("Assessments", f"{n:,}", change, None),
         ("Patients", f"{df['patient'].nunique():,}", None, "Different patient IDs in this period."),
         ("Average per day", f"{per_day:.0f}", None, "Days with no assessments are left out."),
         ("Median age", f"{df['age'].median():.0f}" if df["age"].notna().any() else "–", None, None),
         ("Median assessment time", f"{minutes}m {seconds:02d}s", None, None),
-        ("Complaint captured", f"{df['chief'].map(bool).mean():.0%}", None,
-         "Assessments where at least one chief complaint was recorded. The rest have none in the sheet."),
+        ("Most common symptom", common, how_often,
+         "Mentioned as a chief complaint or an associated symptom. Share of all assessments in the period."),
     ]
+    # Long symptom names wrap instead of being cut off.
+    st.html("<style>[data-testid='stMetricValue'], [data-testid='stMetricValue'] * "
+            "{white-space: normal !important; overflow: visible !important; line-height: 1.15}</style>")
     for start in (0, 3):
         for c, (name, value, delta, tip) in zip(st.columns(3), tiles[start:start + 3]):
-            c.metric(name, value, delta, delta_color="off", help=tip, border=True, height="stretch")
+            c.metric(name, value, delta, delta_color="off", help=tip, border=True, height="stretch",
+                     delta_arrow="off" if name == "Most common symptom" else "auto")
 
 
 def vitals(df):
@@ -267,7 +279,7 @@ def vitals(df):
 
 def totals(df, prev, against, first, last, top, merge):
     n = len(df)
-    headline(df, prev, against)
+    headline(df, prev, against, merge)
 
     left, right = st.columns([3, 2], gap="large")
     with left:
@@ -324,11 +336,13 @@ def totals(df, prev, against, first, last, top, merge):
     tables["Specialist"] = spec
 
     a, b = st.columns(2, gap="large")
+    named = df["medications"].map(bool).any()
     unnamed = int((df["unnamed_medicine"] & ~df["medications"].map(bool)).sum())
-    tables["Medication"] = section(
-        a, "Medications mentioned", "medications", "No medicines were named.",
-        f"{unnamed:,} more said they take medicine without naming it." if unnamed else None)
-    tables["Past history"] = section(b, "Past history", "past_history", "No past history was recorded.")
+    if named:  # hidden when nobody named a medicine
+        tables["Medication"] = section(
+            a, "Medications mentioned", "medications", "",
+            f"{unnamed:,} more said they take medicine without naming it." if unnamed else None)
+    tables["Past history"] = section(b if named else a, "Past history", "past_history", "No past history was recorded.")
 
     vitals(df)
 
